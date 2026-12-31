@@ -1,6 +1,7 @@
 """Bounded frame recognition and race-safe attendance insertion."""
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+import logging
 import threading
 import time
 
@@ -18,6 +19,7 @@ from app.services.face_service import MODEL_VERSION, _iou, _landmarks, _models, 
 
 _throttle_lock = threading.Lock()
 _last_frame_at: dict[tuple[int, int], float] = {}
+logger = logging.getLogger(__name__)
 
 
 def _throttle(session_id: int, user_id: int) -> None:
@@ -130,14 +132,21 @@ def _match_face(face_box, image_bgr, yunet_faces, used_landmarks, recognizer, ga
                 "attendance_status": None, "message": "Recognizer returned an empty embedding."}
     vector = vector / norm
     if not gallery:
+        logger.info("face_match accepted=false best_student_id=none similarity=none threshold=%.4f reason=empty_gallery",
+                    threshold)
         return {"bbox": face_box, "status": "unknown", "student": None, "similarity": None,
                 "attendance_status": None, "message": "No compatible active face enrollment exists for this classroom."}
     matched = recognizer.match(vector, gallery, threshold)
-    best_id, best_score = matched["student_id"], matched["similarity"]
+    best_candidate_id, best_score = matched["best_student_id"], matched["similarity"]
+    best_id = matched["student_id"]
     if best_id is None:
+        logger.info("face_match accepted=false best_student_id=%s similarity=%.6f threshold=%.4f reason=below_threshold",
+                    best_candidate_id, float(best_score), threshold)
         return {"bbox": face_box, "status": "low_confidence", "student": None,
                 "similarity": round(float(best_score), 6), "attendance_status": None,
                 "message": "No enrolled student passed the configured cosine similarity threshold."}
+    logger.info("face_match accepted=true best_student_id=%s similarity=%.6f threshold=%.4f reason=accepted",
+                best_id, float(best_score), threshold)
     return {"bbox": face_box, "status": "recognized", "student": names[best_id],
             "student_id": best_id, "similarity": round(float(best_score), 6),
             "attendance_status": None, "message": "Student recognized."}
@@ -165,6 +174,12 @@ def recognize_frame(db: Session, session_id: int, user: User, content: bytes) ->
     results = [_match_face(face["box"], image_bgr, yunet_faces, used_landmarks,
                            recognizer, gallery, names, get_settings().face_cosine_threshold)
                for face in detected]
+    logger.info("recognition_frame session_id=%s detected_faces=%d eligible_gallery_students=%d threshold=%.4f",
+                session_id, len(detected), len(names), get_settings().face_cosine_threshold)
+    for result in results:
+        if result["status"] == "invalid_face":
+            logger.info("face_match accepted=false best_student_id=none similarity=none threshold=%.4f reason=invalid_face",
+                        get_settings().face_cosine_threshold)
     now = datetime.now(timezone.utc)
     attendance_status = _attendance_status(start_time, now)
     _record_results(db, session_id, user.id, classroom_id, attendance_status, now, results)

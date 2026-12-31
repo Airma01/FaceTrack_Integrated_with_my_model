@@ -54,11 +54,27 @@ class FaceRecognizer:
 
     @staticmethod
     def align(image_bgr, landmarks):
-        """Warp a face to 112x112 using 5 (x, y) landmarks in TEMPLATE order."""
-        matrix, _ = cv2.estimateAffinePartial2D(
-            np.asarray(landmarks, np.float32), TEMPLATE, method=cv2.LMEDS)
-        if matrix is None:
-            raise ValueError("Could not align face from these landmarks")
+        """Umeyama similarity alignment to the ArcFace 112x112 five-point template."""
+        source = np.asarray(landmarks, dtype=np.float64)
+        if source.shape != (5, 2) or not np.isfinite(source).all():
+            raise ValueError("Five finite landmarks are required for face alignment")
+        destination = TEMPLATE.astype(np.float64)
+        source_mean = source.mean(axis=0)
+        destination_mean = destination.mean(axis=0)
+        source_centered = source - source_mean
+        destination_centered = destination - destination_mean
+        covariance = destination_centered.T @ source_centered / source.shape[0]
+        u, singular_values, vt = np.linalg.svd(covariance)
+        correction = np.eye(2, dtype=np.float64)
+        if np.linalg.det(u) * np.linalg.det(vt) < 0:
+            correction[-1, -1] = -1
+        variance = float(np.sum(source_centered ** 2) / source.shape[0])
+        if variance <= 1e-12:
+            raise ValueError("Face landmarks have insufficient spatial spread")
+        rotation = u @ correction @ vt
+        scale = float(np.sum(singular_values * np.diag(correction)) / variance)
+        translation = destination_mean - scale * rotation @ source_mean
+        matrix = np.column_stack((scale * rotation, translation)).astype(np.float32)
         return cv2.warpAffine(image_bgr, matrix, (112, 112))
 
     def embed(self, face_bgr):
@@ -68,9 +84,11 @@ class FaceRecognizer:
         rgb = cv2.cvtColor(cv2.resize(face_bgr, (112, 112)), cv2.COLOR_BGR2RGB)
         x = torch.from_numpy((rgb.astype(np.float32) - 127.5) / 127.5)
         x = x.permute(2, 0, 1).unsqueeze(0).to(self.device)
+        mirrored = torch.flip(x, dims=[3])
         with self._lock:
-            v = self._forward(x)[0]
-        return F.normalize(v, dim=0).cpu().numpy()
+            original_embedding = F.normalize(self._forward(x)[0], dim=0)
+            mirrored_embedding = F.normalize(self._forward(mirrored)[0], dim=0)
+        return F.normalize(original_embedding + mirrored_embedding, dim=0).cpu().numpy()
 
     @staticmethod
     def match(embedding, gallery, threshold):
@@ -83,4 +101,5 @@ class FaceRecognizer:
         known = best_id is not None and best >= threshold
         return {"student_id": best_id if known else None,
                 "similarity": best if best_id is not None else None,
+                "best_student_id": best_id,
                 "status": "recognized" if known else "unknown"}

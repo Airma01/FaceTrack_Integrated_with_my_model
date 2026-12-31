@@ -14,7 +14,9 @@ from app.models import FaceEmbedding
 
 AI_DIR = Path(__file__).resolve().parents[1] / "ai"
 YUNET_PATH = AI_DIR / "models" / "face_detection_yunet_2023mar.onnx"
-MODEL_VERSION = "best_model.pt+yunet-2023mar"
+# Version the preprocessing contract too: legacy non-flipped embeddings must not
+# be mixed with Umeyama-aligned, flip-averaged v2 embeddings.
+MODEL_VERSION = "best_model.pt+yunet-2023mar+umeyama-flip-v2"
 EXPECTED_EMBEDDING_SIZE = 512
 
 
