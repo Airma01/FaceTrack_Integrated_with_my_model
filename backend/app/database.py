@@ -1,19 +1,16 @@
 """Database engine and request-scoped SQLAlchemy sessions."""
-import os
 from collections.abc import Generator
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session, sessionmaker
-from dotenv import load_dotenv
 
+from app.core.config import get_settings
 from app.models import Base
-
-load_dotenv()
 
 
 def _database_url() -> str | URL:
-    value = os.getenv("DATABASE_URL", "postgresql+psycopg://localhost:5432/facetrack_attendance")
+    value = get_settings().database_url
     parsed = make_url(value)
     if parsed.get_backend_name() != "postgresql":
         raise ValueError("DATABASE_URL must use PostgreSQL")

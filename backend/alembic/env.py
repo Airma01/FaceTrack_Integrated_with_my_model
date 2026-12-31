@@ -1,19 +1,16 @@
 from logging.config import fileConfig
-import os
 
 from alembic import context
-from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
+from app.core.config import get_settings
 from app.models import Base  # imports/registers every model
-
-load_dotenv()
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-database_url = os.getenv("DATABASE_URL", "postgresql+psycopg://localhost:5432/facetrack_attendance")
+database_url = get_settings().database_url
 if not database_url.startswith("postgresql"):
     raise ValueError("DATABASE_URL must use PostgreSQL")
 if database_url.startswith(("postgresql://", "postgresql+psycopg2://")):

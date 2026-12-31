@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base, utc_now
@@ -23,6 +23,12 @@ class AttendanceSession(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now, server_default=func.now())
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finalized_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    recognized_face_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    unknown_face_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    low_confidence_face_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    invalid_face_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
 
     classroom: Mapped["Classroom"] = relationship(back_populates="attendance_sessions")
     creator: Mapped["User | None"] = relationship(back_populates="created_sessions", foreign_keys=[created_by])

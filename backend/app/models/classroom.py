@@ -18,6 +18,7 @@ class Classroom(Base):
     teacher_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now, server_default=func.now())
 
     teacher: Mapped["User | None"] = relationship(back_populates="classrooms", foreign_keys=[teacher_id])
     students: Mapped[list["Student"]] = relationship(back_populates="classroom", passive_deletes=True)

@@ -15,5 +15,8 @@ class FaceEmbedding(Base):
     model_version: Mapped[str] = mapped_column(String(100), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now())
+    consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utc_now)
+    consented_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     student: Mapped["Student"] = relationship(back_populates="face_embeddings")

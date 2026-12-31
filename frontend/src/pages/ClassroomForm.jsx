@@ -1,0 +1,18 @@
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import PageHeader from '../components/common/PageHeader'
+import Loading from '../components/common/Loading'
+import ErrorMessage from '../components/common/ErrorMessage'
+import { createClassroom, getClassroom, listTeachers, updateClassroom } from '../services/classroomService'
+
+export default function ClassroomForm({ editing = false }) {
+  const { classroomId } = useParams(); const navigate = useNavigate()
+  const [values, setValues] = useState({ class_name: '', section: '', academic_year: '', room_number: '', teacher_id: '' })
+  const [teachers, setTeachers] = useState([]); const [loading, setLoading] = useState(editing); const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  useEffect(() => { (async () => { try { setTeachers(await listTeachers()); if (editing) { const r = await getClassroom(classroomId); setValues({ class_name: r.class_name, section: r.section, academic_year: r.academic_year, room_number: r.room_number || '', teacher_id: r.teacher_id || '' }) } } catch (e) { setError(e.userMessage || 'Form data could not be loaded.') } finally { setLoading(false) } })() }, [classroomId, editing])
+  const change = (key) => (e) => setValues((prev) => ({ ...prev, [key]: e.target.value }))
+  const submit = async (e) => { e.preventDefault(); setSaving(true); setError(''); const payload = { ...values, teacher_id: values.teacher_id ? Number(values.teacher_id) : null, room_number: values.room_number || null }; try { const result = editing ? await updateClassroom(classroomId, payload) : await createClassroom(payload); navigate(`/classrooms/${result.id}`, { replace: true }) } catch (err) { setError(err.userMessage || 'Classroom could not be saved.') } finally { setSaving(false) } }
+  if (loading) return <Loading label="Loading classroom" />
+  return <><PageHeader eyebrow="CLASSROOM MANAGEMENT" title={editing ? 'Edit classroom' : 'Add classroom'} description="Set the class information and assign an active teacher." /><section className="panel form-panel"><form onSubmit={submit} className="student-form">{error && <ErrorMessage message={error} />}<div className="form-section"><div className="form-grid"><Field label="Class name"><input className="input" required maxLength="100" value={values.class_name} onChange={change('class_name')} placeholder="Grade 8" /></Field><Field label="Section"><input className="input" required maxLength="30" value={values.section} onChange={change('section')} placeholder="A" /></Field><Field label="Academic year"><input className="input" required pattern="[0-9]{4}-[0-9]{4}" title="Use consecutive years, such as 2026-2027" value={values.academic_year} onChange={change('academic_year')} placeholder="2026-2027" /></Field><Field label="Room number"><input className="input" maxLength="50" value={values.room_number} onChange={change('room_number')} placeholder="Room 12" /></Field><Field label="Assigned teacher"><select className="input" value={values.teacher_id} onChange={change('teacher_id')}><option value="">Unassigned</option>{teachers.map((t) => <option value={t.id} key={t.id}>{t.full_name} · {t.email}</option>)}</select></Field></div></div><div className="form-actions"><button type="button" className="button button-secondary" onClick={() => navigate('/classrooms')}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create classroom'}</button></div></form></section></>
+}
+function Field({ label, children }) { return <label className="form-field"><span>{label} <b>*</b></span>{children}</label> }

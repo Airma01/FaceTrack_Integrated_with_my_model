@@ -6,5 +6,6 @@ from app.models.user import User
 from app.models.classroom import Classroom
 from app.models.attendance_session import AttendanceSession
 from app.models.attendance import Attendance
+from app.models.attendance_audit import AttendanceAuditLog
 
-__all__ = ["Base", "Student", "FaceEmbedding", "User", "Classroom", "AttendanceSession", "Attendance"]
+__all__ = ["Base", "Student", "FaceEmbedding", "User", "Classroom", "AttendanceSession", "Attendance", "AttendanceAuditLog"]

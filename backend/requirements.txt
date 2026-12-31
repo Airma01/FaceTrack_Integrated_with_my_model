@@ -1,5 +1,5 @@
 
-fastapi
+fastapi>=0.110
 uvicorn[standard]
 SQLAlchemy>=2.0,<3.0
 alembic>=1.13,<2.0
@@ -8,14 +8,17 @@ pydantic
 pydantic-settings
 python-multipart
 email-validator
-passlib[bcrypt]
+passlib[bcrypt]>=1.7.4
 python-jose[cryptography]
+cryptography>=41.0
 python-dotenv
 
 
-tensorflow
+tensorflow>=2.22,<2.23
 torch
 torchvision
-opencv-python
-numpy
+opencv-python>=4.7
+numpy>=2.3,<2.4
 Pillow
+httpx2>=2.18
+reportlab>=4.2,<5.0

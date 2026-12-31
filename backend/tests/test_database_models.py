@@ -57,9 +57,9 @@ class PostgreSQLModelTests(unittest.TestCase):
         self.transaction.rollback()
         self.connection.close()
 
-    def test_all_six_tables_are_created_and_embedding_uses_large_binary(self):
+    def test_application_tables_are_created_and_embedding_uses_large_binary(self):
         inspector = inspect(self.engine)
-        expected = {"students", "face_embeddings", "users", "classrooms", "attendance_sessions", "attendance"}
+        expected = {"students", "face_embeddings", "users", "classrooms", "attendance_sessions", "attendance", "attendance_audit_logs"}
         self.assertTrue(expected.issubset(set(inspector.get_table_names())))
         embedding_column = next(c for c in inspector.get_columns("face_embeddings") if c["name"] == "embedding")
         self.assertEqual(type(embedding_column["type"]).__name__.lower(), "bytea")
