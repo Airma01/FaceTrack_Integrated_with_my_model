@@ -1,0 +1,86 @@
+"""Face recognition: MobileFaceNet ('mbf') weights in best_model.pt -> 512-d embedding."""
+from pathlib import Path
+import threading
+
+import cv2
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+# Standard ArcFace 112x112 positions: left eye, right eye, nose, left/right mouth corner
+TEMPLATE = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366],
+                     [41.5493, 92.3655], [70.7299, 92.2041]], dtype=np.float32)
+
+
+class FaceRecognizer:
+    def __init__(self, model_path="best_model.pt", device="cpu"):
+        if not Path(model_path).is_file():
+            raise FileNotFoundError(f"Recognition model not found: {model_path}")
+        ckpt = torch.load(model_path, map_location=device, weights_only=True)
+        if ckpt.get("arch") != "mbf":
+            raise ValueError(f"Unsupported architecture: {ckpt.get('arch')!r}")
+        net = ckpt["net"]
+        self.p = [net[f"params.p{i}"].float() for i in range(136)]
+        self.mean, self.var = (net[f"stats.p{i}"].float() for i in (136, 137))
+        self.device = device
+        self._lock = threading.Lock()
+
+    @torch.inference_mode()
+    def _forward(self, x):
+        params = iter(self.p)
+
+        def conv(x, stride=1, pad=0, act=True):
+            w, b = next(params), next(params)
+            groups = x.shape[1] // w.shape[1]  # >1 for grouped/depthwise layers
+            x = F.conv2d(x, w, b, stride, pad, groups=groups)
+            return F.prelu(x, next(params).flatten()) if act else x
+
+        def block(x, stride):
+            y = conv(x)
+            y = conv(y, stride, 1)
+            return conv(y, act=False)
+
+        x = conv(x, 2, 1)
+        x = conv(x, 1, 1)
+        for residuals in (4, 6, 2):  # downsample, then residual blocks
+            x = block(x, 2)
+            for _ in range(residuals):
+                x = x + block(x, 1)
+        x = conv(x)  # 1x1 to 512 channels
+        x = conv(x)  # 1x1 to 64 channels
+        x = F.linear(x.flatten(1), next(params), next(params))
+        gamma, beta = next(params), next(params)
+        return (x - self.mean) / torch.sqrt(self.var + 1e-5) * gamma + beta
+
+    @staticmethod
+    def align(image_bgr, landmarks):
+        """Warp a face to 112x112 using 5 (x, y) landmarks in TEMPLATE order."""
+        matrix, _ = cv2.estimateAffinePartial2D(
+            np.asarray(landmarks, np.float32), TEMPLATE, method=cv2.LMEDS)
+        if matrix is None:
+            raise ValueError("Could not align face from these landmarks")
+        return cv2.warpAffine(image_bgr, matrix, (112, 112))
+
+    def embed(self, face_bgr):
+        """One face image (BGR, uint8) -> L2-normalised 512-d vector."""
+        if face_bgr is None or face_bgr.size == 0:
+            raise ValueError("Empty face image")
+        rgb = cv2.cvtColor(cv2.resize(face_bgr, (112, 112)), cv2.COLOR_BGR2RGB)
+        x = torch.from_numpy((rgb.astype(np.float32) - 127.5) / 127.5)
+        x = x.permute(2, 0, 1).unsqueeze(0).to(self.device)
+        with self._lock:
+            v = self._forward(x)[0]
+        return F.normalize(v, dim=0).cpu().numpy()
+
+    @staticmethod
+    def match(embedding, gallery, threshold):
+        """gallery: {student_id: [embeddings]}. Returns identity, similarity, status."""
+        best_id, best = None, -1.0
+        for student_id, vectors in gallery.items():
+            score = max((float(np.dot(embedding, v)) for v in vectors), default=-1.0)
+            if score > best:
+                best_id, best = student_id, score
+        known = best_id is not None and best >= threshold
+        return {"student_id": best_id if known else None,
+                "similarity": best if best_id is not None else None,
+                "status": "recognized" if known else "unknown"}
