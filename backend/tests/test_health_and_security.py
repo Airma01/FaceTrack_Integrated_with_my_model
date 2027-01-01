@@ -20,6 +20,7 @@ class HealthAndSecurityTests(unittest.TestCase):
                      "/api/attendance-sessions", "/api/attendance-sessions/{session_id}/start",
                      "/api/classrooms/{classroom_id}/attendance-sessions",
                      "/api/attendance-sessions/{session_id}/recognize",
+                     "/api/face/detect",
                      "/api/attendance-sessions/{session_id}/live-results",
                      "/api/attendance/manual", "/api/attendance/{attendance_id}/audit",
                      "/api/attendance-sessions/{session_id}/finalize", "/api/reports/overview",

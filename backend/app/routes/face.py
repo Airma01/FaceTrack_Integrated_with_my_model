@@ -9,10 +9,24 @@ from app.core.dependencies import get_current_user, require_roles
 from app.database import get_db
 from app.models import FaceEmbedding, Student, User
 from app.routes.student import get_visible_student
-from app.services.face_service import MODEL_VERSION, create_embedding, new_face_embedding
+from app.services.face_service import MODEL_VERSION, create_embedding, detect_faces, new_face_embedding
 
 router = APIRouter(prefix="/students", tags=["face-enrollment"])
+detection_router = APIRouter(prefix="/face", tags=["face-detection"])
 enroll_roles = Depends(require_roles("admin", "teacher"))
+
+
+class DetectedFace(BaseModel):
+    bbox: list[float]
+    landmarks: list[list[float]] | None = None
+    confidence: float | None
+
+
+class FaceDetectionResponse(BaseModel):
+    coordinate_space: str
+    image_width: int
+    image_height: int
+    faces: list[DetectedFace]
 
 
 class FaceEnrollmentMetadata(BaseModel):
@@ -46,6 +60,13 @@ def _read_upload(file: UploadFile, max_bytes: int) -> bytes:
     if len(content) > max_bytes:
         raise HTTPException(status_code=413, detail="Face image exceeds the upload size limit")
     return content
+
+
+@detection_router.post("/detect", response_model=FaceDetectionResponse, dependencies=[enroll_roles])
+def detect_face_frame(file: UploadFile = File(...)):
+    from app.core.config import get_settings
+    image_bytes = _read_upload(file, get_settings().max_face_image_bytes)
+    return detect_faces(image_bytes)
 
 
 def _enroll(student_id: int, file: UploadFile, consent_confirmed: bool, db: Session, user: User):

@@ -1,3 +1,6 @@
+import logging
+import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -9,6 +12,14 @@ from app.routes import attendance, auth, classrooms, dashboard, face, reports, s
 from app.routes import attendance_sessions
 
 settings = get_settings()
+
+# Uvicorn does not show application INFO logs by default.
+_app_logger = logging.getLogger("app")
+if not _app_logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    _app_logger.addHandler(_handler)
+    _app_logger.setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
 
 app = FastAPI(title="FaceTrack Attendance API", version="1.0.0")
 app.add_middleware(
@@ -25,6 +36,7 @@ app.include_router(dashboard.router, prefix="/api")
 app.include_router(student.router, prefix="/api")
 app.include_router(classrooms.router, prefix="/api")
 app.include_router(face.router, prefix="/api")
+app.include_router(face.detection_router, prefix="/api")
 app.include_router(attendance_sessions.router, prefix="/api")
 app.include_router(attendance_sessions.classroom_router, prefix="/api")
 app.include_router(attendance.router, prefix="/api")

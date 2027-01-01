@@ -1,7 +1,9 @@
 import axios from 'axios'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
+  // Use the Vite same-origin proxy by default so the browser does not need to
+  // resolve a machine-local backend hostname (common in forwarded previews).
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   withCredentials: true,
   timeout: 15000,
   headers: { Accept: 'application/json' },

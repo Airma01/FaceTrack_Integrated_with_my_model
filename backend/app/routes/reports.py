@@ -22,9 +22,12 @@ def report_overview(db=Depends(get_db), user: User = Depends(get_current_user)):
 
 @router.get("/daily", dependencies=[VIEWERS])
 def daily_report(session_date: date = Query(default_factory=date.today), classroom_id: int | None = None,
+                 status: str | None = None,
                  academic_year: str | None = None, limit: int = Query(100, ge=1, le=500),
                  offset: int = Query(0, ge=0), db=Depends(get_db), user: User = Depends(get_current_user)):
-    return report_service.daily_report(db, user, session_date, classroom_id, academic_year, limit, offset)
+    if status is not None and status not in report_service.STATUSES:
+        raise HTTPException(status_code=422, detail="status must be present, late, absent or excused")
+    return report_service.daily_report(db, user, session_date, classroom_id, academic_year, limit, offset, status)
 
 
 @router.get("/monthly", dependencies=[VIEWERS])

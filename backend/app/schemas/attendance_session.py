@@ -79,6 +79,7 @@ class RecognitionStatistics(BaseModel):
     recognized_students: int
     present_students: int
     late_students: int
+    absent_students: int
     unknown_faces_detected: int
     low_confidence_faces: int
     invalid_faces: int

@@ -208,10 +208,13 @@ def recognition_statistics(session_id: int, db: Session = Depends(get_db), user:
         Attendance.session_id == session_id, Attendance.status == "present")) or 0
     late_students = db.scalar(select(func.count(func.distinct(Attendance.student_id))).where(
         Attendance.session_id == session_id, Attendance.status == "late")) or 0
+    excused_students = db.scalar(select(func.count(func.distinct(Attendance.student_id))).where(
+        Attendance.session_id == session_id, Attendance.status == "excused")) or 0
     settings = get_settings()
     return RecognitionStatistics(session_id=session_id, classroom_id=item.classroom_id,
         total_students=total_students, recognized_students=recognized_students,
         present_students=present_students, late_students=late_students,
+        absent_students=max(0, total_students - present_students - late_students - excused_students),
         unknown_faces_detected=item.unknown_face_count, low_confidence_faces=item.low_confidence_face_count,
         invalid_faces=item.invalid_face_count, metric="cosine_similarity",
         threshold=settings.face_cosine_threshold, threshold_validated=settings.face_threshold_validated)

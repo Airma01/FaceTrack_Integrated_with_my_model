@@ -14,8 +14,8 @@ from app.schemas.attendance_session import AttendanceSessionCreate
 from app.schemas.classroom import ClassroomCreate
 from app.models import Base, Classroom
 from app.routes.classrooms import save_room
-from app.services.face_service import decrypt_embedding, encrypt_embedding, yunet_to_arcface_landmarks
-from app.ai.recognizer import FaceRecognizer
+from app.services.face_service import decrypt_embedding, encrypt_embedding
+from app.ai.recognizer import FaceRecognizer, TEMPLATE
 from app.routes.reports import export_csv, export_pdf
 from app.services.report_service import _percentage
 from app.models import User
@@ -74,9 +74,9 @@ class StageSchemaAndBiometricCryptoTests(unittest.TestCase):
                 environ["FACE_EMBEDDING_ENCRYPTION_KEY"] = prior
             get_settings.cache_clear()
 
-    def test_yunet_points_are_reordered_for_existing_arcface_template(self):
-        raw = np.asarray([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]], dtype=np.float32)
-        np.testing.assert_array_equal(yunet_to_arcface_landmarks(raw), raw[[1, 0, 2, 4, 3]])
+    def test_arcface_template_uses_image_left_to_right_landmark_order(self):
+        self.assertLess(TEMPLATE[0, 0], TEMPLATE[1, 0])
+        self.assertLess(TEMPLATE[3, 0], TEMPLATE[4, 0])
 
     def test_cosine_gallery_match_uses_normalized_dot_product_and_threshold(self):
         query = np.zeros(512, dtype=np.float32); query[0] = 1

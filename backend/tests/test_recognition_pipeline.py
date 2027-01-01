@@ -11,11 +11,13 @@ import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from app.ai.detector import FaceDetector
 from app.ai.recognizer import FaceRecognizer, TEMPLATE
+from app.ai.pipeline import crop_face_square
 from app.core.config import get_settings
 from app.models import AttendanceSession, Base, Classroom, FaceEmbedding, Student, User
 from app.services.attendance_recognition_service import _load_context, _match_face
-from app.services.face_service import MODEL_VERSION, create_embedding, decrypt_embedding
+from app.services.face_service import MODEL_VERSION, create_embedding, decrypt_embedding, detect_faces
 
 
 class RecognitionPipelineTests(unittest.TestCase):
@@ -30,6 +32,39 @@ class RecognitionPipelineTests(unittest.TestCase):
         else:
             environ["FACE_EMBEDDING_ENCRYPTION_KEY"] = self.previous_key
         get_settings.cache_clear()
+
+    def test_keras_detector_decodes_boxes_and_square_crop(self):
+        detector = object.__new__(FaceDetector)
+        detector.conf_threshold = 0.5
+        detector.nms_iou = 0.4
+        detector._lock = threading.Lock()
+        logits = np.full((1, 10, 10, 5), -20, dtype=np.float32)
+        logits[0, 2, 3] = [10, 0, 0, -1, -1]
+        detector.model = Mock()
+        detector.model.return_value.numpy.return_value = logits
+        image = np.zeros((100, 200, 3), dtype=np.uint8)
+        faces = detector._detect_one(image)
+        self.assertEqual(len(faces), 1)
+        self.assertGreater(faces[0]["confidence"], 0.99)
+        self.assertTrue(all(0 <= coordinate <= 200 for coordinate in faces[0]["box"][::2]))
+        crop = crop_face_square(image, faces[0]["box"])
+        self.assertGreater(crop.size, 0)
+        self.assertEqual(crop.shape[0], crop.shape[1])
+
+    def test_keras_detector_scans_overlapping_tiles_for_wide_frames(self):
+        detector = object.__new__(FaceDetector)
+        detector.conf_threshold = 0.5
+        detector.nms_iou = 0.4
+        detector._lock = threading.Lock()
+        logits = np.full((1, 10, 10, 5), -20, dtype=np.float32)
+        logits[0, 5, 5] = [10, 0, 0, -2, -2]
+        detector.model = Mock()
+        detector.model.return_value.numpy.return_value = logits
+        faces = detector.detect(np.zeros((360, 960, 3), dtype=np.uint8))
+        self.assertGreaterEqual(detector.model.call_count, 4)
+        self.assertEqual(len(faces), 4)
+        self.assertTrue(all(0 <= face["box"][0] < face["box"][2] <= 960 for face in faces))
+        self.assertEqual(FaceDetector._tile_positions(960, 360), [0, 200, 400, 600])
 
     def test_recognizer_averages_original_and_horizontal_flip(self):
         recognizer = object.__new__(FaceRecognizer)
@@ -54,25 +89,41 @@ class RecognitionPipelineTests(unittest.TestCase):
         np.testing.assert_allclose(mapped, TEMPLATE, atol=2e-4)
         self.assertEqual(warp.call_args.args[2], (112, 112))
 
+    def test_keras_detection_response_uses_decoded_image_pixel_coordinates(self):
+        image = np.random.default_rng(12).integers(0, 255, (120, 200, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode(".jpg", image)
+        self.assertTrue(ok)
+        box = [10.0, 15.0, 90.0, 95.0]
+        detector = Mock()
+        detector.detect.return_value = [{"box": box, "confidence": 0.91}]
+        with patch("app.services.face_service.get_detector", return_value=detector):
+            result = detect_faces(encoded.tobytes())
+        self.assertEqual(result["coordinate_space"], "image_pixels")
+        self.assertEqual((result["image_width"], result["image_height"]), (200, 120))
+        self.assertEqual(result["faces"][0]["bbox"], box)
+        self.assertNotIn("landmarks", result["faces"][0])
+
     def test_enrollment_embedding_is_compatible_with_live_match_and_encrypted(self):
         pixels = np.random.default_rng(4).integers(0, 255, (240, 240, 3), dtype=np.uint8)
         ok, encoded = cv2.imencode(".jpg", pixels)
         self.assertTrue(ok)
         vector = np.zeros(512, dtype=np.float32); vector[11] = 1
         aligned = np.random.default_rng(9).integers(0, 255, (112, 112, 3), dtype=np.uint8)
-        detector = Mock(); detector.detect.return_value = [{"box": [10.0, 10.0, 220.0, 220.0]}]
+        detector = Mock(); detector.detect.return_value = [{
+            "box": [10.0, 10.0, 220.0, 220.0], "landmarks": np.ones((5, 2), np.float32), "confidence": 0.97,
+        }]
         recognizer = Mock()
         recognizer.align.return_value = aligned
         recognizer.embed.return_value = vector
         recognizer.match = FaceRecognizer.match
-        with patch("app.services.face_service._models", return_value=(detector, recognizer)), \
-             patch("app.services.face_service._landmarks", return_value=[{"box": [10, 10, 220, 220], "landmarks": np.ones((5, 2), np.float32)}]):
+        with patch("app.services.face_service.get_models", return_value=(detector, recognizer)):
             encrypted, version = create_embedding(encoded.tobytes())
         self.assertEqual(version, MODEL_VERSION)
         stored = decrypt_embedding(encrypted)
         self.assertFalse(np.array_equal(encrypted, stored.astype("<f4").tobytes()))
-        live = _match_face([10, 10, 220, 220], pixels, [{"box": [10, 10, 220, 220], "landmarks": np.ones((5, 2), np.float32)}],
-                           set(), recognizer, {21: [stored]}, {21: {"id": 21, "student_code": "T-21", "full_name": "Test Person"}}, 0.50)
+        live = _match_face({"box": [10, 10, 220, 220], "landmarks": np.ones((5, 2), np.float32)},
+                           pixels, recognizer, {21: [stored]},
+                           {21: {"id": 21, "student_code": "T-21", "full_name": "Test Person"}}, 0.50)
         self.assertEqual(live["status"], "recognized")
         self.assertEqual(live["student"]["student_code"], "T-21")
         self.assertEqual(recognizer.embed.call_count, 2)
@@ -122,10 +173,25 @@ class RecognitionPipelineTests(unittest.TestCase):
                     FaceEmbedding(student_id=student.id, embedding=cipher, model_version="legacy-version", is_active=True),
                 ])
                 db.commit()
-                classroom_id, _start, gallery, names = _load_context(db, session.id, teacher)
+                with patch("app.services.attendance_recognition_service.decrypt_embedding",
+                           wraps=decrypt_embedding) as decrypt:
+                    classroom_id, _start, gallery, names, diagnostics = _load_context(db, session.id, teacher)
+                    _load_context(db, session.id, teacher)
+                    self.assertEqual(decrypt.call_count, 1)
                 self.assertEqual(classroom_id, room.id)
                 self.assertEqual(set(gallery), {student.id})
                 self.assertEqual(set(names), {student.id})
+                self.assertEqual(diagnostics["active_students_in_classroom"], 2)
+                self.assertEqual(diagnostics["compatible_active_embeddings_in_classroom"], 1)
+                self.assertEqual(diagnostics["model_mismatch_active_embeddings_in_classroom"], 1)
+                self.assertEqual(diagnostics["inactive_embeddings_in_classroom"], 1)
+                self.assertEqual(diagnostics["active_embeddings_outside_classroom"], 1)
+                student.status = "inactive"
+                db.commit()
+                _classroom_id, _start, refreshed_gallery, _names, refreshed_diagnostics = _load_context(
+                    db, session.id, teacher)
+                self.assertEqual(refreshed_gallery, {})
+                self.assertEqual(refreshed_diagnostics["active_embeddings_for_inactive_students"], 2)
         finally:
             Base.metadata.drop_all(engine)
             engine.dispose()

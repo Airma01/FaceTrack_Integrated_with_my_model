@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     max_face_image_bytes: int = Field(default=5 * 1024 * 1024, gt=0, le=10 * 1024 * 1024)
     inactive_face_retention_days: int = Field(default=90, gt=0, le=3650)
     face_cosine_threshold: float = Field(default=0.50, ge=0, le=1)
+    # Preserve the Keras detector's original confidence cutoff.
+    face_detection_threshold: float = Field(default=0.5, ge=0.1, le=0.99)
+    face_min_size: int = Field(default=96, ge=40, le=512)
     face_threshold_validated: bool = False
     attendance_grace_minutes: int = Field(default=10, ge=0, le=180)
     max_attendance_frame_bytes: int = Field(default=2 * 1024 * 1024, gt=0, le=5 * 1024 * 1024)

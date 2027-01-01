@@ -150,9 +150,10 @@ def attendance_rows(db: Session, user: User, *, session_date: date | None = None
 
 
 def daily_report(db: Session, user: User, session_date: date, classroom_id: int | None = None,
-                 academic_year: str | None = None, limit: int = 100, offset: int = 0) -> dict:
+                 academic_year: str | None = None, limit: int = 100, offset: int = 0,
+                 status: str | None = None) -> dict:
     result = attendance_rows(db, user, session_date=session_date, classroom_id=classroom_id,
-                             academic_year=academic_year, limit=limit, offset=offset)
+                             academic_year=academic_year, status=status, limit=limit, offset=offset)
     counts = _status_counts(db, user, classroom_id=classroom_id, session_date=session_date,
                             academic_year=academic_year)
     result["summary"] = {key: counts.get(key, 0) for key in STATUSES}

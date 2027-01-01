@@ -25,6 +25,7 @@ import DailyReport from './pages/DailyReport'
 import MonthlyReport from './pages/MonthlyReport'
 import StudentAttendanceReport from './pages/StudentAttendanceReport'
 import ClassroomReport from './pages/ClassroomReport'
+import ReportsLayout from './components/layout/ReportsLayout'
 import LowAttendanceReport from './pages/LowAttendanceReport'
 import { useAuth } from './context/AuthContext'
 import './App.css'
@@ -55,12 +56,14 @@ export default function App() {
       <Route path="live-attendance" element={<ProtectedRoute roles={['admin', 'teacher']} />}><Route index element={<LiveAttendance />} /></Route>
       <Route path="manual-attendance" element={<ProtectedRoute roles={['admin', 'teacher', 'operator']} />}><Route index element={<ManualAttendance />} /></Route>
       <Route path="attendance-records/:attendanceId" element={<ProtectedRoute roles={['admin', 'teacher', 'operator']} />}><Route index element={<AttendanceDetails />} /></Route>
-      <Route path="reports" element={<Reports />} />
-      <Route path="reports/daily" element={<DailyReport />} />
-      <Route path="reports/monthly" element={<MonthlyReport />} />
-      <Route path="reports/student/:studentId" element={<StudentAttendanceReport />} />
-      <Route path="reports/classroom/:classroomId" element={<ClassroomReport />} />
-      <Route path="reports/low-attendance" element={<LowAttendanceReport />} />
+      <Route path="reports" element={<ReportsLayout />}>
+        <Route index element={<Reports />} />
+        <Route path="daily" element={<DailyReport />} />
+        <Route path="monthly" element={<MonthlyReport />} />
+        <Route path="student/:studentId" element={<StudentAttendanceReport />} />
+        <Route path="classroom/:classroomId" element={<ClassroomReport />} />
+        <Route path="low-attendance" element={<LowAttendanceReport />} />
+      </Route>
       <Route path="users" element={<ProtectedRoute roles={['admin']} />}><Route index element={<Placeholder title="Users" description="Manage school accounts from the administrator tools." />} /></Route>
       <Route path="settings" element={<Placeholder title="Settings" description="System settings will be available in a later stage." />} />
     </Route></Route>
