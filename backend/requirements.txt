@@ -14,6 +14,7 @@ cryptography>=41.0
 python-dotenv
 
 
+# Retained only for FACE_DETECTOR_BACKEND=keras rollback; default detection is YuNet.
 tensorflow>=2.22,<2.23
 torch
 torchvision

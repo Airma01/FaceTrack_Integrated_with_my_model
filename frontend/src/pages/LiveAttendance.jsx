@@ -73,7 +73,7 @@ export default function LiveAttendance() {
       const x2 = Math.max(x1, Math.min(frameSize.width, box[2]))
       const y2 = Math.max(y1, Math.min(frameSize.height, box[3]))
       if (x2 <= x1 || y2 <= y1) return
-      const x = offsetX + x1 * scale
+      const x = offsetX + (frameSize.width - x2) * scale
       const y = offsetY + y1 * scale
       const width = (x2 - x1) * scale
       const height = (y2 - y1) * scale
@@ -163,7 +163,12 @@ export default function LiveAttendance() {
       setError('')
       const outcomes = result.results || []
       if (!outcomes.length) setNotice('No face detected.')
-      else if (outcomes.length > 1) setNotice(`Multiple faces detected: ${outcomes.length}`)
+      else if (outcomes.length > 1) {
+        const matched = outcomes.filter((face) => ['recognized', 'already_recorded'].includes(face.status)).length
+        const recorded = outcomes.filter((face) => face.status === 'recognized').length
+        const repeated = outcomes.filter((face) => face.status === 'already_recorded').length
+        setNotice(`Processed ${outcomes.length} faces: ${matched} matched, ${recorded} newly recorded, ${repeated} already recorded.`)
+      }
       else if (outcomes[0].status === 'recognized') setNotice(`Attendance recorded successfully: ${outcomes[0].student?.full_name || 'Student'}`)
       else if (outcomes[0].status === 'already_recorded') setNotice(`Already marked ${outcomes[0].attendance_status || 'present'}: ${outcomes[0].student?.full_name || 'Student'}`)
       else if (outcomes[0].status === 'unknown' || outcomes[0].status === 'low_confidence') setNotice('Unknown face - Not recorded')
@@ -263,7 +268,7 @@ export default function LiveAttendance() {
         <button className="button button-secondary" onClick={() => sessionId && refreshData(sessionId)} disabled={!sessionId}><RefreshCw size={15} /> Refresh</button>
       </div>
     </section>
-    {selectedSession && <p className="form-hint live-session-hint">Selected session: {selectedSession.classroom_name} · {selectedSession.session_name} · {selectedSession.status}</p>}
+    {selectedSession && <p className="form-hint live-session-hint">Selected session: {selectedSession.classroom_name} · {selectedSession.session_name} · {selectedSession.status}. Up to 4 faces are recognized per frame.</p>}
     <div className="live-layout">
       <section className="panel camera-panel">
         <div className="camera-stage" ref={stageRef}>

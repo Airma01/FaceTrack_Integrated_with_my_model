@@ -153,16 +153,11 @@ export default function FaceEnrollment() {
     context.fillStyle = '#21d17d'
     detectedFaces.forEach((face) => {
       const [x1, y1, x2, y2] = face.bbox
-      const x = offsetX + x1 * scale
+      const x = offsetX + (sourceWidth - x2) * scale
       const y = offsetY + y1 * scale
       const width = (x2 - x1) * scale
       const height = (y2 - y1) * scale
       context.strokeRect(x, y, width, height)
-      for (const [landmarkX, landmarkY] of face.landmarks || []) {
-        context.beginPath()
-        context.arc(offsetX + landmarkX * scale, offsetY + landmarkY * scale, 3.5, 0, Math.PI * 2)
-        context.fill()
-      }
     })
   }, [detectedFaces, detectionImageSize])
 
@@ -330,7 +325,7 @@ export default function FaceEnrollment() {
         </div>
         <div className={`face-detection-status detection-${detectionStatus}`} role="status">
           <span className="detection-indicator" />{detectionLabel}
-          {detectedFaces.length > 0 && detectionStatus !== 'idle' && <small>{detectedFaces.length} face{detectedFaces.length === 1 ? '' : 's'} · Keras + ONNX</small>}
+          {detectedFaces.length > 0 && detectionStatus !== 'idle' && <small>{detectedFaces.length} face{detectedFaces.length === 1 ? '' : 's'} · Keras detector</small>}
         </div>
         <div className="camera-actions">
           {!image ? (cameraOn

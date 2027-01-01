@@ -78,5 +78,5 @@ export default function DailyReport() {
 
 export function ReportRows({ data }) {
   return data?.items?.length ? <div className="table-scroll"><table><thead><tr><th>Student</th><th>Classroom</th><th>Session</th><th>Check-in</th><th>Status</th><th>Method</th></tr></thead><tbody>{data.items.map((row) => <tr key={row.id}><td><Link className="table-link" to={`/reports/student/${row.student_id}`}>{row.student_name}</Link><small className="table-subtitle">{row.student_code}</small></td><td><Link to={`/reports/classroom/${row.classroom_id}`}>{row.classroom_name}</Link></td><td>{row.session_date}<small className="table-subtitle">{row.session_name}</small></td><td>{row.check_in_time ? new Date(row.check_in_time).toLocaleTimeString() : '—'}</td><td><span className={`status-badge status-${row.status}`}>{row.status}</span></td><td>{row.recognition_method || '—'}</td></tr>)}</tbody></table></div>
-    : <p className="muted-copy report-empty">{data ? 'No finalized attendance records match these filters.' : 'Attendance report is not available.'}</p>
+    : <p className="muted-copy report-empty">{data ? <>No finalized attendance records match these filters. Completed sessions appear in reports after they are reviewed and finalized. <Link to="/reports">Check report status</Link>.</> : 'Attendance report is not available.'}</p>
 }

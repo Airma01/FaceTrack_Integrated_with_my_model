@@ -19,8 +19,10 @@ IMAGE = os.environ.get("FACE_TEST_IMAGE")
 
 
 class ModelPathTests(unittest.TestCase):
-    def test_paths_are_absolute_and_models_load_from_any_directory(self):
+    def test_yunet_and_mobilefacenet_models_load_from_any_directory(self):
         self.assertTrue(pipeline.DETECTOR_PATH.is_absolute() and pipeline.RECOGNIZER_PATH.is_absolute())
+        self.assertTrue(pipeline.DETECTOR_PATH.is_file())
+        self.assertTrue(pipeline.RECOGNIZER_PATH.is_file())
         previous = Path.cwd()
         try:
             os.chdir(previous.anchor)
@@ -48,13 +50,15 @@ class RealFaceTests(unittest.TestCase):
         self.env.stop()
         get_settings.cache_clear()
 
-    def test_keras_detector_boxes_produce_square_crops(self):
+    def test_yunet_detector_returns_landmarks_for_aligned_crops(self):
         image = _decode_frame(self.content)
         detector = pipeline.get_detector()
         faces = detector.detect(image)
         self.assertGreaterEqual(len(faces), 1)
-        crop = pipeline.crop_face_square(image, faces[0]["box"])
-        self.assertEqual(crop.shape[0], crop.shape[1])
+        self.assertIn("landmarks", faces[0])
+        self.assertEqual(np.asarray(faces[0]["landmarks"]).shape, (5, 2))
+        crop = pipeline._face_crop(image, faces[0])
+        self.assertEqual(crop.shape, (112, 112, 3))
 
     def test_enrollment_and_attendance_embeddings_are_identical(self):
         encrypted, _ = create_embedding(self.content)
@@ -65,6 +69,7 @@ class RealFaceTests(unittest.TestCase):
                              {1: {"id": 1}}, 0.99)
         self.assertEqual(result["status"], "recognized")
         self.assertGreater(result["similarity"], 0.9999)
+        self.assertEqual(stored.shape, (512,))
 
 
 if __name__ == "__main__":

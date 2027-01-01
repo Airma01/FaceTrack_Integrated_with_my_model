@@ -78,18 +78,28 @@ class FaceRecognizer:
         matrix = np.column_stack((scale * rotation, translation)).astype(np.float32)
         return cv2.warpAffine(image_bgr, matrix, (112, 112))
 
-    def embed(self, face_bgr):
-        """One face image (BGR, uint8) -> L2-normalised 512-d vector."""
-        if face_bgr is None or face_bgr.size == 0:
-            raise ValueError("Empty face image")
-        rgb = cv2.cvtColor(cv2.resize(face_bgr, (112, 112)), cv2.COLOR_BGR2RGB)
-        x = torch.from_numpy((rgb.astype(np.float32) - 127.5) / 127.5)
-        x = x.permute(2, 0, 1).unsqueeze(0).to(self.device)
+    @torch.inference_mode()
+    def embed_batch(self, faces_bgr):
+        """Embed several BGR face crops in two batched original/flip passes."""
+        if len(faces_bgr) == 0:
+            return np.empty((0, 512), dtype=np.float32)
+        rgb_faces = []
+        for face_bgr in faces_bgr:
+            if face_bgr is None or face_bgr.size == 0:
+                raise ValueError("Empty face image")
+            rgb_faces.append(cv2.cvtColor(cv2.resize(face_bgr, (112, 112)), cv2.COLOR_BGR2RGB))
+        batch = np.stack(rgb_faces).astype(np.float32)
+        batch = (batch - 127.5) / 127.5
+        x = torch.from_numpy(batch.transpose(0, 3, 1, 2).copy()).to(self.device)
         mirrored = torch.flip(x, dims=[3])
         with self._lock:
-            original_embedding = F.normalize(self._forward(x)[0], dim=0)
-            mirrored_embedding = F.normalize(self._forward(mirrored)[0], dim=0)
-        return F.normalize(original_embedding + mirrored_embedding, dim=0).cpu().numpy()
+            original_embedding = F.normalize(self._forward(x), dim=1)
+            mirrored_embedding = F.normalize(self._forward(mirrored), dim=1)
+        return F.normalize(original_embedding + mirrored_embedding, dim=1).cpu().numpy()
+
+    def embed(self, face_bgr):
+        """One face image (BGR, uint8) -> L2-normalised 512-d vector."""
+        return self.embed_batch([face_bgr])[0]
 
     @staticmethod
     def match(embedding, gallery, threshold):

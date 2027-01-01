@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
 from app.models import Attendance, AttendanceSession, Classroom, FaceEmbedding, Student, User
-from app.ai.pipeline import MODEL_VERSION, embed_face, get_models
+from app.ai.pipeline import MAX_FACES_PER_FRAME, embed_face, embed_faces, get_model_version, get_models
 from app.services.face_service import decrypt_embedding
 
 _throttle_lock = threading.Lock()
@@ -43,7 +43,7 @@ def _throttle(session_id: int, user_id: int) -> None:
                     _last_frame_at.pop(old_key, None)
 
 
-def _gallery_diagnostics(db: Session, classroom_id: int) -> dict[str, int]:
+def _gallery_diagnostics(db: Session, classroom_id: int, model_version: str) -> dict[str, int]:
     """Return aggregate enrollment counts only; never include student IDs or vectors."""
     active_students = db.scalar(select(func.count(Student.id)).where(
         Student.classroom_id == classroom_id, Student.status == "active")) or 0
@@ -53,9 +53,9 @@ def _gallery_diagnostics(db: Session, classroom_id: int) -> dict[str, int]:
     values = db.execute(select(
         func.coalesce(func.sum(case((active_student & in_class & active_embedding, 1), else_=0)), 0),
         func.coalesce(func.sum(case((active_student & in_class & active_embedding &
-                                    (FaceEmbedding.model_version == MODEL_VERSION), 1), else_=0)), 0),
+                                    (FaceEmbedding.model_version == model_version), 1), else_=0)), 0),
         func.coalesce(func.sum(case((active_student & in_class & active_embedding &
-                                    (FaceEmbedding.model_version != MODEL_VERSION), 1), else_=0)), 0),
+                                    (FaceEmbedding.model_version != model_version), 1), else_=0)), 0),
         func.coalesce(func.sum(case((active_student & in_class & FaceEmbedding.is_active.is_(False), 1), else_=0)), 0),
         func.coalesce(func.sum(case((active_student & (~in_class | Student.classroom_id.is_(None)) &
                                     active_embedding, 1), else_=0)), 0),
@@ -120,17 +120,18 @@ def _load_context(db: Session, session_id: int, user: User):
     if item.status != "active":
         raise HTTPException(status_code=409, detail="Attendance can be recorded only in an active session")
     classroom_id, start_time = item.classroom_id, item.start_time
-    diagnostics = _gallery_diagnostics(db, classroom_id)
+    model_version = get_model_version()
+    diagnostics = _gallery_diagnostics(db, classroom_id, model_version)
     fingerprint_rows = db.execute(
         select(FaceEmbedding.id, FaceEmbedding.student_id, FaceEmbedding.created_at,
                Student.updated_at, Student.status, Student.classroom_id, Student.student_code,
                Student.first_name, Student.middle_name, Student.last_name)
         .join(Student, Student.id == FaceEmbedding.student_id)
-        .where(FaceEmbedding.is_active.is_(True), FaceEmbedding.model_version == MODEL_VERSION,
+        .where(FaceEmbedding.is_active.is_(True), FaceEmbedding.model_version == model_version,
                Student.classroom_id == classroom_id, Student.status == "active")
     ).all()
     fingerprint = tuple(tuple(row) for row in fingerprint_rows)
-    cache_key = (db.get_bind(), classroom_id, MODEL_VERSION)
+    cache_key = (db.get_bind(), classroom_id, model_version)
     with _gallery_lock:
         cached = _gallery_cache.get(cache_key)
     if cached is not None and cached[0] == fingerprint:
@@ -141,7 +142,7 @@ def _load_context(db: Session, session_id: int, user: User):
             select(FaceEmbedding, Student.id, Student.student_code, Student.first_name,
                    Student.middle_name, Student.last_name)
             .join(Student, Student.id == FaceEmbedding.student_id)
-            .where(FaceEmbedding.is_active.is_(True), FaceEmbedding.model_version == MODEL_VERSION,
+            .where(FaceEmbedding.is_active.is_(True), FaceEmbedding.model_version == model_version,
                    Student.classroom_id == classroom_id, Student.status == "active")
         ).all()
         gallery: dict[int, list[np.ndarray]] = {}
@@ -173,7 +174,7 @@ def _load_context(db: Session, session_id: int, user: User):
         diagnostics["compatible_active_embeddings_in_classroom"],
         diagnostics["model_mismatch_active_embeddings_in_classroom"],
         diagnostics["inactive_embeddings_in_classroom"], diagnostics["active_embeddings_outside_classroom"],
-        diagnostics["active_embeddings_for_inactive_students"], MODEL_VERSION, len(gallery))
+        diagnostics["active_embeddings_for_inactive_students"], model_version, len(gallery))
     if not gallery:
         logger.warning("recognition_gallery_exclusion_reason session_id=%s classroom_id=%s reason=%s",
                        session_id, classroom_id, _empty_gallery_reason(diagnostics))
@@ -187,12 +188,13 @@ def _invalid(face_box, message):
             "attendance_status": None, "message": message}
 
 
-def _match_face(face, image_bgr, recognizer, gallery, names, threshold, empty_gallery_message=None):
+def _match_face(face, image_bgr, recognizer, gallery, names, threshold,
+                empty_gallery_message=None, embedding=None):
     # Keep the visible rectangle roomier while embedding from the unexpanded
     # detector box so display styling cannot change recognition input.
     face_box = face.get("display_box", face["box"])
     try:
-        vector = embed_face(recognizer, image_bgr, face)
+        vector = embedding if embedding is not None else embed_face(recognizer, image_bgr, face)
     except ValueError as exc:
         return _invalid(face_box, str(exc))
     except (RuntimeError, cv2.error):
@@ -207,9 +209,9 @@ def _match_face(face, image_bgr, recognizer, gallery, names, threshold, empty_ga
                           "No current face enrollment in this classroom. Enroll (or re-enroll) the student's face."}
     matched = recognizer.match(vector, gallery, threshold)
     score, best_id = float(matched["similarity"]), matched["student_id"]
-    logger.info("face_match accepted=%s best_student_id=%s similarity=%.6f threshold=%.4f "
+    logger.info("face_match accepted=%s similarity=%.6f threshold=%.4f "
                 "gallery_students=%d gallery_embeddings=%d", best_id is not None,
-                matched["best_student_id"], score, threshold, len(gallery), size)
+                score, threshold, len(gallery), size)
     if best_id is None:
         return {"bbox": face_box, "status": "low_confidence", "student": None, "similarity": round(score, 6),
                 "attendance_status": None,
@@ -232,20 +234,41 @@ def recognize_frame(db: Session, session_id: int, user: User, content: bytes) ->
     classroom_id, start_time, gallery, names, diagnostics = _load_context(db, session_id, user)
     try:
         detector, recognizer = get_models()
-        detected = detector.detect(image_bgr)
+        # Keep recognition and attendance writes bounded to four distinct faces
+        # from each submitted frame, even if a custom detector allows more.
+        detected = detector.detect(image_bgr)[:MAX_FACES_PER_FRAME]
     except (FileNotFoundError, ImportError, RuntimeError, ValueError, cv2.error) as exc:
+        logger.exception("recognition_model_initialization_failed session_id=%s", session_id)
         raise HTTPException(status_code=503, detail=f"Face recognition service is unavailable: {exc}") from exc
 
     threshold = get_settings().face_cosine_threshold
     empty_gallery_message = _empty_gallery_reason(diagnostics) if not gallery else None
-    results = [_match_face(face, image_bgr, recognizer, gallery, names, threshold, empty_gallery_message)
-               for face in detected]
-    logger.info("recognition_frame session_id=%s detected_faces=%d gallery_students=%d threshold=%.4f",
-                session_id, len(detected), len(gallery), threshold)
+    try:
+        embeddings = embed_faces(recognizer, image_bgr, detected)
+    except (RuntimeError, ValueError, cv2.error):
+        logger.exception("recognition_batch_embedding_failed session_id=%s detected_faces=%d",
+                         session_id, len(detected))
+        embeddings = [(None, "Face embedding could not be generated from this image.") for _ in detected]
+    results = []
+    for face_index, (face, (embedding, error)) in enumerate(zip(detected, embeddings), start=1):
+        logger.info("face_detection session_id=%s face_index=%d confidence=%.5f",
+                    session_id, face_index, float(face.get("confidence", 0.0)))
+        if error:
+            result = _invalid(face.get("display_box", face["box"]), error)
+        else:
+            result = _match_face(face, image_bgr, recognizer, gallery, names, threshold,
+                                 empty_gallery_message, embedding=embedding)
+        if face.get("landmarks") is not None:
+            result["landmarks"] = np.asarray(face["landmarks"], dtype=np.float32).tolist()
+        results.append(result)
+    logger.info("recognition_frame session_id=%s detected_faces=%d max_faces_per_frame=%d "
+                "gallery_students=%d threshold=%.4f",
+                session_id, len(detected), MAX_FACES_PER_FRAME, len(gallery), threshold)
     now = datetime.now(timezone.utc)
     attendance_status = _attendance_status(start_time, now)
     _record_results(db, session_id, user.id, classroom_id, attendance_status, now, results)
-    return {"session_id": session_id, "classroom_id": classroom_id, "metric": "cosine_similarity",
+    return {"session_id": session_id, "classroom_id": classroom_id,
+            "max_faces_per_frame": MAX_FACES_PER_FRAME, "metric": "cosine_similarity",
             "threshold": get_settings().face_cosine_threshold,
             "threshold_validated": get_settings().face_threshold_validated,
             "gallery_diagnostics": diagnostics,

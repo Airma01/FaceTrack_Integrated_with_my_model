@@ -1,5 +1,6 @@
 """Face enrollment orchestration; detection and embedding live in app.ai.pipeline."""
 from io import BytesIO
+import logging
 
 import cv2
 import numpy as np
@@ -8,9 +9,11 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.ai.pipeline import (EMBEDDING_SIZE as EXPECTED_EMBEDDING_SIZE, MODEL_VERSION,
-                             embed_face, get_detector, get_models)
+                             embed_face, get_detector, get_model_version, get_models)
 from app.core.config import get_settings
 from app.models import FaceEmbedding
+
+logger = logging.getLogger(__name__)
 
 
 def _fernet() -> Fernet:
@@ -63,7 +66,7 @@ def decode_face_image(image_bytes: bytes) -> np.ndarray:
 
 
 def detect_faces(image_bytes: bytes) -> dict:
-    """Run the shared Keras detector and return original-image pixel coordinates."""
+    """Run the shared detector and return boxes and landmarks in image pixels."""
     image_bgr = decode_face_image(image_bytes)
     height, width = image_bgr.shape[:2]
     try:
@@ -72,9 +75,13 @@ def detect_faces(image_bytes: bytes) -> dict:
         raise HTTPException(status_code=503, detail=f"Face detection is unavailable: {exc}") from exc
     output = []
     for face in faces:
+        logger.info("face_detection confidence=%.5f", float(face["confidence"]))
         box = face.get("display_box", face["box"])
-        output.append({"bbox": [float(value) for value in box],
-                       "confidence": float(face["confidence"])})
+        item = {"bbox": [float(value) for value in box],
+                "confidence": float(face["confidence"])}
+        if face.get("landmarks") is not None:
+            item["landmarks"] = np.asarray(face["landmarks"], dtype=np.float32).tolist()
+        output.append(item)
     return {"coordinate_space": "image_pixels", "image_width": width,
             "image_height": height, "faces": output}
 
@@ -87,6 +94,9 @@ def create_embedding(image_bytes: bytes) -> tuple[bytes, str]:
     try:
         detector, recognizer = get_models()
         faces = detector.detect(image_bgr)
+        for index, face in enumerate(faces, start=1):
+            logger.info("face_detection context=enrollment face_index=%d confidence=%.5f",
+                        index, float(face.get("confidence", 0.0)))
         if not faces:
             raise HTTPException(status_code=422, detail="No face detected. Center one face in the camera and try again.")
         if len(faces) != 1:
@@ -95,10 +105,10 @@ def create_embedding(image_bytes: bytes) -> tuple[bytes, str]:
             vector = embed_face(recognizer, image_bgr, faces[0])
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return encrypt_embedding(vector), MODEL_VERSION
+        return encrypt_embedding(vector), get_model_version()
     except HTTPException:
         raise
-    except (FileNotFoundError, ImportError, RuntimeError, cv2.error) as exc:
+    except (FileNotFoundError, ImportError, RuntimeError, ValueError, cv2.error) as exc:
         raise HTTPException(status_code=503, detail=f"Face recognition service is unavailable: {exc}") from exc
 
 

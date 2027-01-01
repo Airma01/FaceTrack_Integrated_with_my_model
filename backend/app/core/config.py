@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,8 +22,10 @@ class Settings(BaseSettings):
     max_face_image_bytes: int = Field(default=5 * 1024 * 1024, gt=0, le=10 * 1024 * 1024)
     inactive_face_retention_days: int = Field(default=90, gt=0, le=3650)
     face_cosine_threshold: float = Field(default=0.50, ge=0, le=1)
-    # Preserve the Keras detector's original confidence cutoff.
+    face_detector_backend: Literal["yunet", "keras"] = "yunet"
     face_detection_threshold: float = Field(default=0.5, ge=0.1, le=0.99)
+    face_detection_nms_threshold: float = Field(default=0.3, ge=0.1, le=0.9)
+    face_detection_max_side: int = Field(default=960, ge=320, le=1920)
     face_min_size: int = Field(default=96, ge=40, le=512)
     face_threshold_validated: bool = False
     attendance_grace_minutes: int = Field(default=10, ge=0, le=180)

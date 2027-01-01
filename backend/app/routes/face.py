@@ -9,7 +9,8 @@ from app.core.dependencies import get_current_user, require_roles
 from app.database import get_db
 from app.models import FaceEmbedding, Student, User
 from app.routes.student import get_visible_student
-from app.services.face_service import MODEL_VERSION, create_embedding, detect_faces, new_face_embedding
+from app.ai.pipeline import get_model_version
+from app.services.face_service import create_embedding, detect_faces, new_face_embedding
 
 router = APIRouter(prefix="/students", tags=["face-enrollment"])
 detection_router = APIRouter(prefix="/face", tags=["face-detection"])
@@ -79,10 +80,11 @@ def _enroll(student_id: int, file: UploadFile, consent_confirmed: bool, db: Sess
     image_bytes = _read_upload(file, get_settings().max_face_image_bytes)
     encrypted, version = create_embedding(image_bytes)
     row = new_face_embedding(student.id, encrypted, version, user.id)
-    # Retain previous encrypted rows for history, but make obsolete preprocessing
-    # versions inactive once a replacement embedding has been generated.
+    # Replace prior enrollments from this exact preprocessing version only.
+    # Keep other-version rows active for a possible detector rollback; galleries
+    # always filter by the exact current model_version and never mix these rows.
     old_rows = db.scalars(select(FaceEmbedding).where(FaceEmbedding.student_id == student.id,
-        FaceEmbedding.is_active.is_(True), FaceEmbedding.model_version != version)).all()
+        FaceEmbedding.is_active.is_(True), FaceEmbedding.model_version == version)).all()
     for old in old_rows:
         old.is_active = False
         old.deactivated_at = datetime.now(timezone.utc)
@@ -116,7 +118,7 @@ def face_enrollment_status(student_id: int, db: Session = Depends(get_db), user:
                                                                        FaceEmbedding.is_active.is_(True))) or 0
     compatible_count = db.scalar(select(func.count(FaceEmbedding.id)).where(
         FaceEmbedding.student_id == student_id, FaceEmbedding.is_active.is_(True),
-        FaceEmbedding.model_version == MODEL_VERSION)) or 0
+        FaceEmbedding.model_version == get_model_version())) or 0
     return FaceEnrollmentStatus(student_id=student_id, has_active_enrollment=active_count > 0,
                                 active_count=active_count, compatible_count=compatible_count)
 

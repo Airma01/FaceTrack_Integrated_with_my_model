@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/common/PageHeader'
 import ErrorMessage from '../components/common/ErrorMessage'
 import { listAttendance, createManualAttendance, updateAttendanceStatus, getUnmarkedStudents, finalizeSession } from '../services/attendanceService'
@@ -8,8 +8,11 @@ import { listAttendanceSessions } from '../services/attendanceSessionService'
 import { getStudents } from '../services/studentService'
 
 export default function ManualAttendance() {
+  const [searchParams] = useSearchParams()
+  const initialRoomId = searchParams.get('classroom_id') || ''
+  const initialSessionId = searchParams.get('session_id') || ''
   const [rooms,setRooms]=useState([]); const [sessions,setSessions]=useState([]); const [students,setStudents]=useState([]); const [rows,setRows]=useState([])
-  const [roomId,setRoomId]=useState(''); const [sessionId,setSessionId]=useState(''); const [studentId,setStudentId]=useState(''); const [studentSearch,setStudentSearch]=useState(''); const [dateFilter,setDateFilter]=useState(''); const [status,setStatus]=useState('present'); const [filter,setFilter]=useState('')
+  const [roomId,setRoomId]=useState(initialRoomId); const [sessionId,setSessionId]=useState(initialSessionId); const [studentId,setStudentId]=useState(''); const [studentSearch,setStudentSearch]=useState(''); const [dateFilter,setDateFilter]=useState(''); const [status,setStatus]=useState('present'); const [filter,setFilter]=useState('')
   const [unmarked,setUnmarked]=useState(null); const [loading,setLoading]=useState(false); const [error,setError]=useState(''); const [message,setMessage]=useState('')
   const loadRows=useCallback(async()=>{setLoading(true);setError('');try{const data=await listAttendance({classroom_id:roomId||undefined,session_id:sessionId||undefined,session_date:dateFilter||undefined,status:filter||undefined,limit:100});setRows(data.items||[])}catch(e){setError(e.userMessage||'Attendance could not be loaded.')}finally{setLoading(false)}},[roomId,sessionId,dateFilter,filter])
   useEffect(()=>{listClassrooms({limit:100}).then(x=>setRooms(x.items||[])).catch(e=>setError(e.userMessage||'Classrooms could not be loaded.'))},[])

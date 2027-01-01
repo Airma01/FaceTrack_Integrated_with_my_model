@@ -29,7 +29,9 @@ def _attendance_query(user: User):
 def _session_query(user: User):
     query = select(AttendanceSession).where(AttendanceSession.finalized_at.is_not(None))
     if user.role == "teacher":
-        query = query.join(Classroom, AttendanceSession.classroom_id == Classroom.id).where(Classroom.teacher_id == user.id)
+        query = query.select_from(AttendanceSession).join(
+            Classroom, AttendanceSession.classroom_id == Classroom.id
+        ).where(Classroom.teacher_id == user.id)
     return query
 
 
@@ -57,7 +59,9 @@ def _expected_slots(db: Session, user: User, classroom_id: int | None = None) ->
     sessions_query = select(AttendanceSession.classroom_id, func.count(AttendanceSession.id)).where(
         AttendanceSession.finalized_at.is_not(None))
     if user.role == "teacher":
-        sessions_query = sessions_query.join(Classroom, AttendanceSession.classroom_id == Classroom.id).where(Classroom.teacher_id == user.id)
+        sessions_query = sessions_query.select_from(AttendanceSession).join(
+            Classroom, AttendanceSession.classroom_id == Classroom.id
+        ).where(Classroom.teacher_id == user.id)
     if classroom_id is not None:
         sessions_query = sessions_query.where(AttendanceSession.classroom_id == classroom_id)
     sessions_query = sessions_query.group_by(AttendanceSession.classroom_id)
@@ -76,28 +80,51 @@ def _percentage(counts: dict[str, int], expected: int) -> tuple[float, int]:
 
 
 def overview(db: Session, user: User) -> dict:
+    classroom_conditions = [Classroom.is_active.is_(True)]
     if user.role == "teacher":
-        classroom_filter = Classroom.teacher_id == user.id
-        total_classrooms = db.scalar(select(func.count(Classroom.id)).where(classroom_filter, Classroom.is_active.is_(True))) or 0
-        total_students = db.scalar(select(func.count(Student.id)).join(Classroom).where(
-            classroom_filter, Classroom.is_active.is_(True), Student.status == "active")) or 0
-    else:
-        total_classrooms = db.scalar(select(func.count(Classroom.id)).where(Classroom.is_active.is_(True))) or 0
-        total_students = db.scalar(select(func.count(Student.id).join(Classroom).where(
-            Classroom.is_active.is_(True), Student.status == "active"))) or 0
+        classroom_conditions.append(Classroom.teacher_id == user.id)
+
+    total_classrooms = db.scalar(
+        select(func.count(Classroom.id)).select_from(Classroom).where(*classroom_conditions)
+    ) or 0
+    total_students = db.scalar(
+        select(func.count(Student.id))
+        .select_from(Student)
+        .join(Classroom, Student.classroom_id == Classroom.id)
+        .where(Student.status == "active", *classroom_conditions)
+    ) or 0
     counts = _status_counts(db, user)
     percent, denominator = _percentage(counts, _expected_slots(db, user))
 
-    session_counts = dict(db.execute(select(AttendanceSession.classroom_id, func.count(AttendanceSession.id))
+    pending_query = (select(AttendanceSession.id, AttendanceSession.session_name,
+                            AttendanceSession.session_date, Classroom.id,
+                            Classroom.class_name, Classroom.section)
+                     .select_from(AttendanceSession)
+                     .join(Classroom, AttendanceSession.classroom_id == Classroom.id)
+                     .where(AttendanceSession.status == "completed",
+                            AttendanceSession.finalized_at.is_(None), *classroom_conditions)
+                     .order_by(AttendanceSession.session_date.desc(), AttendanceSession.id.desc()))
+    pending_finalization = [
+        {"session_id": session_id, "session_name": session_name, "session_date": session_date,
+         "classroom_id": room_id, "classroom_name": f"{class_name} · {section}"}
+        for session_id, session_name, session_date, room_id, class_name, section
+        in db.execute(pending_query).all()
+    ]
+
+    session_counts = dict(db.execute(
+        select(AttendanceSession.classroom_id, func.count(AttendanceSession.id))
+        .select_from(AttendanceSession)
         .join(Classroom, AttendanceSession.classroom_id == Classroom.id)
-        .where(AttendanceSession.finalized_at.is_not(None), Classroom.is_active.is_(True),
-               Classroom.teacher_id == user.id if user.role == "teacher" else True)
-        .group_by(AttendanceSession.classroom_id)).all())
-    class_rows = db.execute(select(Classroom.id, Classroom.class_name, Classroom.section, func.count(Student.id))
+        .where(AttendanceSession.finalized_at.is_not(None), *classroom_conditions)
+        .group_by(AttendanceSession.classroom_id)
+    ).all())
+    class_rows = db.execute(
+        select(Classroom.id, Classroom.class_name, Classroom.section, func.count(Student.id))
+        .select_from(Classroom)
         .outerjoin(Student, (Student.classroom_id == Classroom.id) & (Student.status == "active"))
-        .where(Classroom.is_active.is_(True), Classroom.id.in_(session_counts or {-1}),
-               Classroom.teacher_id == user.id if user.role == "teacher" else True)
-        .group_by(Classroom.id, Classroom.class_name, Classroom.section)).all()
+        .where(*classroom_conditions, Classroom.id.in_(session_counts or {-1}))
+        .group_by(Classroom.id, Classroom.class_name, Classroom.section)
+    ).all()
     by_classroom = []
     for room_id, class_name, section, student_count in class_rows:
         class_counts = _status_counts(db, user, classroom_id=room_id)
@@ -108,7 +135,7 @@ def overview(db: Session, user: User) -> dict:
     return {"total_students": total_students, "total_classrooms": total_classrooms,
             "attendance_records": sum(counts.values()), **{key: counts.get(key, 0) for key in STATUSES},
             "attendance_percentage": percent, "attendance_denominator": denominator,
-            "by_classroom": by_classroom}
+            "by_classroom": by_classroom, "pending_finalization": pending_finalization}
 
 
 def attendance_rows(db: Session, user: User, *, session_date: date | None = None,
